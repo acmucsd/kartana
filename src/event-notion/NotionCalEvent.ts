@@ -9,13 +9,14 @@ import {
   eventTypes,
   EventVenueChoice,
   eventVenueChoices,
-  fundingSponsor,
+  fundingSponsorStatuses,
   FundingSponsor,
   FundingStatus,
   HostFormResponse,
   NotionCalEvent as INotionCalEvent,
   logisticsBy,
   LogisticsBy,
+  NotionCalEventProps,
   notionLocationTag,
   offCampusGuests,
   OffCampusGuests,
@@ -28,6 +29,8 @@ import {
   tokenEventGroups,
   TokenPass,
   tokenPasses,
+  NotionRichText,
+  NotionCalEventPayload,
 } from '../types';
 import Logger from '../utils/Logger';
 import NotionEventPage from './NotionEventPage';
@@ -47,7 +50,7 @@ import { z } from 'zod';
  * @param text The Markdown-compliant text to convert to Rich Text the Notion API takes.
  * @returns A Rich Text block for the Notion API to digest.
  */
-export const toNotionRichText = (text: string) => {
+export const toNotionRichText = (text: string): NotionRichText => {
   return [{ text: { content: text } }];
 };
 
@@ -205,7 +208,7 @@ const hostFormShape = {
     .optional()
     .default(''),
   'Non-food system requests: Vendor website or menu': z.string().optional().default(''),
-  'Is there a sponsor that will pay for this event?': z.enum(asEnumValues(fundingSponsor)).catch('No'),
+  'Is there a sponsor that will pay for this event?': z.enum(asEnumValues(fundingSponsorStatuses)).catch('No'),
   'Any additional funding details?': z.string().optional().default(''),
   // Section 7
   'Will your event require ADDITIONAL marketing?': z.string(),
@@ -719,7 +722,7 @@ export default class NotionCalEvent implements INotionCalEvent {
               },
             }
           : {}),
-      },
+      } satisfies NotionCalEventPayload,
     };
 
     // Upload the event to Notion's API. If this errors, out, we'll need to

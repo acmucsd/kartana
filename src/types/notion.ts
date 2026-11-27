@@ -8,6 +8,39 @@ function extractNames<T extends readonly { name: string }[]>(arr: T) {
   };
 }
 
+// ==========================================================================================
+// Types generic to Notion
+// ==========================================================================================
+
+export type NotionRichText = [{ text: { content: string } }];
+
+export type NotionCalEventProps = keyof typeof notionCalSchema;
+
+type PayloadByType = {
+  title: { title: NotionRichText };
+  rich_text: { rich_text: NotionRichText };
+  select: { select: { name: string } };
+  multi_select: { multi_select: { name: string }[] };
+  number: { number: number };
+  url: { url: string };
+  date: { date: { start: string; end?: string } };
+  // below are fields we don't really manage
+  people: any;
+  files: any;
+  relation: any;
+};
+
+// This is what we send to Notion to add a new event
+export type NotionCalEventPayload = {
+  [K in NotionCalEventProps]?: PayloadByType[(typeof notionCalSchema)[K]['type']];
+};
+
+//export type NotionCalEventSchemaType = (typeof notionCalSchema)[NotionCalEventProps]['type'];
+
+// ==========================================================================================
+// Types specific to our Google-Sheets-to-Notion pipeline
+// ==========================================================================================
+
 export interface NotionCalEvent {
   readonly name: string;
   readonly description: string;
@@ -48,7 +81,7 @@ export const tokenPasses = extractNames(notionCalSchema['Token Pass'].select.opt
 export const eventLocations = extractNames(notionCalSchema.Location.select.options);
 export const projectorStatuses = extractNames(notionCalSchema['Projector?'].select.options);
 export const fundingStatuses = extractNames(notionCalSchema['Funding Status'].select.options);
-export const fundingSponsor = extractNames(notionCalSchema['Sponsor?'].select.options);
+export const fundingSponsorStatuses = extractNames(notionCalSchema['Sponsor?'].select.options);
 export const tapStatuses = extractNames(notionCalSchema['TAP Status'].select.options);
 export const bookingStatuses = extractNames(notionCalSchema['Booking Status'].select.options);
 export enum EventLocationType {
@@ -182,10 +215,10 @@ export const isFundingStatus = (status: string): status is FundingStatus => {
   return fundingStatuses.includes(status as FundingStatus);
 };
 
-export type FundingSponsor = (typeof fundingSponsor)[number];
+export type FundingSponsor = (typeof fundingSponsorStatuses)[number];
 
 export const isFundingSponsor = (sponsor: string): sponsor is FundingSponsor => {
-  return fundingSponsor.includes(sponsor as FundingSponsor);
+  return fundingSponsorStatuses.includes(sponsor as FundingSponsor);
 };
 
 export type TapStatus = (typeof tapStatuses)[number];

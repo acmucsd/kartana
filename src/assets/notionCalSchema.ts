@@ -1826,4 +1826,4 @@ export const notionCalSchema = {
     type: 'title',
     title: {},
   },
-};
+} as const;
