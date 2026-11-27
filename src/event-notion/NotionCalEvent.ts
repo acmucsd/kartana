@@ -28,12 +28,34 @@ import {
   tokenEventGroups,
   TokenPass,
   tokenPasses,
-  NotionRichText,
-  NotionCalEventPayload,
+  notionFieldByProp,
+  NotionCalEventProps,
 } from '../types';
 import Logger from '../utils/Logger';
 import NotionEventPage from './NotionEventPage';
 import { z } from 'zod';
+import { notionCalSchema } from '../assets';
+
+type NotionRichText = [{ text: { content: string } }];
+
+type PayloadByType = {
+  title: { title: NotionRichText };
+  rich_text: { rich_text: NotionRichText };
+  select: { select: { name: string } };
+  multi_select: { multi_select: { name: string }[] };
+  number: { number: number };
+  url: { url: string };
+  date: { date: { start: string; end?: string } };
+  // below are fields we don't really manage
+  people: any;
+  files: any;
+  relation: any;
+};
+
+// This is what we send to Notion to add a new event
+type NotionCalEventPayload = {
+  [K in NotionCalEventProps]?: PayloadByType[(typeof notionCalSchema)[K]['type']];
+};
 
 /**
  * Convert a piece of Markdown-compliant text to a RichTextItemRequest for
@@ -51,6 +73,17 @@ import { z } from 'zod';
  */
 export const toNotionRichText = (text: string): NotionRichText => {
   return [{ text: { content: text } }];
+};
+
+const builders = {
+  title: (v: string) => ({ title: toNotionRichText(v) }),
+  rich_text: (v: string) => ({ rich_text: toNotionRichText(v) }),
+  select: (v: string) => ({ select: { name: v } }),
+  multi_select: (v: string[]) => ({ multi_select: v.map((name) => ({ name })) }),
+  number: (v: number) => ({ number: v }),
+  url: (v: URL) => ({ url: v.host + v.pathname }),
+  date: (v: Interval | DateTime) =>
+    v instanceof Interval ? { date: { start: v.start.toISO(), end: v.end.toISO() } } : { date: { start: v.toISO() } },
 };
 
 /**
@@ -539,222 +572,8 @@ export default class NotionCalEvent implements INotionCalEvent {
    */
   public async uploadToNotion(client: Client): Promise<string> {
     const createPagePayload: CreatePageParameters = {
-      parent: {
-        database_id: this.parentCalendarID,
-      },
-      properties: {
-        Name: {
-          title: toNotionRichText(this.name),
-        },
-        Type: {
-          select: { name: this.type },
-        },
-        'Funding Status': {
-          select: { name: this.fundingStatus },
-        },
-        'TAP Status': {
-          select: { name: this.TAPStatus },
-        },
-        'Logistics By': {
-          select: { name: this.logisticsBy },
-        },
-        // "Funding Manager" omitted.
-        //
-        // We don't know how to set this yet.
-
-        // "Marketing Description" omitted.
-        //
-        // The form does not exactly provide a specific way to deduce this.
-        ...(this.additionalFinanceInfo
-          ? {
-              'Additional Finance Info': {
-                rich_text: toNotionRichText(this.additionalFinanceInfo),
-              },
-            }
-          : {}),
-        Location: {
-          select: { name: this.location },
-        },
-        // Booking Time omitted.
-
-        // "Event Coordinator" omitted.
-        //
-        // EC's will assign themselves an event to deal with, per
-        // spec of pipeline.
-
-        // "Check-in Code" omitted.
-        //
-        // This is set by EC's and Marketing, not us.
-        'Booking Status': {
-          select: { name: this.bookingStatus },
-        },
-        Organizations: {
-          multi_select: this.organizations.map((org) => {
-            return { name: org };
-          }),
-        },
-        'Projected Attendance': {
-          number: this.projectedAttendance,
-        },
-        // Check whether the location URL is empty before adding it.
-        //
-        // This is required until the Host Form guarantees the Event Link field
-        // is filled regardless of situation.
-        // TODO Remove this along with null check for Event Link field.
-        ...(this.locationURL
-          ? {
-              'Location URL': {
-                url: this.locationURL.host + this.locationURL.pathname,
-              },
-            }
-          : {}),
-
-        // "YouTube Link" omitted.
-        //
-        // We don't get this from the host form.
-        ...(this.checkinCode
-          ? {
-              'Check-in Code': {
-                rich_text: toNotionRichText(this.checkinCode),
-              },
-            }
-          : {}),
-
-        // "AV Equipment" omitted.
-        //
-        // We don't automatically assign this.
-        // "Drive Link" omitted.
-        //
-        // We don't know how to set this yet.
-        ...(this.techRequests
-          ? {
-              'Tech Requests': {
-                rich_text: toNotionRichText(this.techRequests),
-              },
-            }
-          : {}),
-
-        'Projector?': {
-          select: { name: this.projectorStatus },
-        },
-        // "Other Graphics" omitted
-        //
-        // We don't know how to set this yet.
-
-        'Hosted by': {
-          rich_text: toNotionRichText(this.hostedBy),
-        },
-
-        Discord: {
-          rich_text: toNotionRichText(this.hostDiscords),
-        },
-
-        ...(this.locationDetails
-          ? {
-              'Location Details': {
-                rich_text: toNotionRichText(this.locationDetails),
-              },
-            }
-          : {}),
-
-        ...(this.fundingSponsor
-          ? {
-              'Sponsor?': {
-                select: { name: this.fundingSponsor },
-              },
-            }
-          : {}),
-
-        ...(this.foodPickupTime
-          ? {
-              'Food Pickup Time': {
-                date: {
-                  start: this.foodPickupTime.toISO(),
-                },
-              },
-            }
-          : {}),
-
-        ...(this.description
-          ? {
-              'Event Description': {
-                rich_text: toNotionRichText(this.description),
-              },
-            }
-          : {}),
-        ...(this.plainDescription
-          ? {
-              'Plain Description': {
-                rich_text: toNotionRichText(this.plainDescription),
-              },
-            }
-          : {}),
-        'Off Campus Guests': {
-          select: { name: this.offCampusGuests },
-        },
-        // "Booking Confirmation" omitted.
-        //
-        // We DEFINITELY don't add this, since we don't automate
-        // booking requests.
-
-        // "PR Manager" omitted.
-        //
-        // We don't know who will manage this event yet.
-        Date: {
-          date: {
-            start: this.date.start.toISO(),
-            end: this.date.end.toISO(),
-          },
-        },
-
-        ...(this.requestedItems
-          ? {
-              'Requested Items': {
-                rich_text: toNotionRichText(this.requestedItems),
-              },
-            }
-          : {}),
-
-        ...(this.foodOrder
-          ? {
-              'Food Order': {
-                rich_text: toNotionRichText(this.foodOrder),
-              },
-            }
-          : {}),
-
-        ...(this.nonFoodRequests
-          ? {
-              'Non-food Requests': {
-                rich_text: toNotionRichText(this.nonFoodRequests),
-              },
-            }
-          : {}),
-
-        ...(this.dateTimeNotes
-          ? {
-              'Date/Time Notes': {
-                rich_text: toNotionRichText(this.dateTimeNotes),
-              },
-            }
-          : {}),
-        // "Historian Onsite" omitted.
-        //
-        // We don't know this yet.
-        'Token Pass': {
-          select: { name: this.tokenPass },
-        },
-        'Token Event Group': {
-          select: { name: this.tokenEventGroup },
-        },
-        ...(this.tokenUseNum
-          ? {
-              'Token Use Number': {
-                number: this.tokenUseNum,
-              },
-            }
-          : {}),
-      } satisfies NotionCalEventPayload,
+      parent: { database_id: this.parentCalendarID },
+      properties: this.buildProperties(),
     };
 
     // Upload the event to Notion's API. If this errors, out, we'll need to
@@ -772,5 +591,24 @@ export default class NotionCalEvent implements INotionCalEvent {
     // Once this is all complete, we return the created Calendar Event URL.
     Logger.debug(`Page ${response.id} created for event "${this.name}"`);
     return response.url;
+  }
+
+  /**
+   * We're just mapping NotionCalEvent props back to our Notion calendar fields for our payload
+   *
+   * @returns the properties of our Notion payload
+   */
+  private buildProperties(): NotionCalEventPayload {
+    const properties: Record<string, unknown> = {};
+
+    for (const [prop, field] of Object.entries(notionFieldByProp) as [NotionCalEventProps, keyof INotionCalEvent][]) {
+      const value = this[field];
+      if (value == null || value === '') continue;
+
+      const type = notionCalSchema[prop].type as keyof typeof builders;
+      properties[prop] = builders[type](value as never);
+    }
+
+    return properties as NotionCalEventPayload;
   }
 }
