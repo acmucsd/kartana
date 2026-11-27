@@ -41,9 +41,12 @@ export type NotionCalEventPayload = {
 // Types specific to our Google-Sheets-to-Notion pipeline
 // ==========================================================================================
 
+// Contains only the props we manage through our pipeline.
 export interface NotionCalEvent {
   readonly name: string;
   readonly description: string;
+  readonly hostedBy: string;
+  readonly hostDiscords: string;
   readonly plainDescription: string;
   readonly offCampusGuests: OffCampusGuests;
   readonly type: EventType;
@@ -199,7 +202,7 @@ export const notionLocationTag = {
   'Warren Mall': 'Warren Mall',
   'Off Campus': 'Off Campus',
   Other: 'Other (See Details)',
-};
+} satisfies Record<string, EventLocation>;
 export type EventVenueChoice = keyof typeof notionLocationTag;
 export const eventVenueChoices = Object.keys(notionLocationTag) as EventVenueChoice[];
 

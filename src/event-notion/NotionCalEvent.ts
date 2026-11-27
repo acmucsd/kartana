@@ -16,7 +16,6 @@ import {
   NotionCalEvent as INotionCalEvent,
   logisticsBy,
   LogisticsBy,
-  NotionCalEventProps,
   notionLocationTag,
   offCampusGuests,
   OffCampusGuests,
@@ -99,6 +98,7 @@ function parseLocationURL(urlString: string, eventName: string): URL | null {
     return null;
   }
 }
+
 /**
  * Parses date and times from user inputted string. Does not validate.
  * Google Forms: date "10/29/2026", time "5:30:00 PM"
@@ -120,6 +120,45 @@ function parseEventDateTime(dateStr: string, timeStr: string): Date | null {
   // Reject overflow like 02/31/2026 rolling into March
   if (result.getMonth() !== month - 1 || result.getDate() !== day) return null;
   return result;
+}
+
+/**
+ * Decides the location of the Notion event.
+ * If the majority of online links turn out to be ACMURL, it might be worth querying ACMURL if the specified link is Zoom or Discord.
+ *
+ * @param eventLocationType data['Where is your event taking place?'],
+ * @param idealVenueChoice data['Ideal Venue Choice'],
+ * @param link data['Event Link (ACMURL)'],
+ * @returns The event location
+ */
+function getEventLocation(
+  eventLocationType: EventLocationType,
+  idealVenueChoice: EventVenueChoice,
+  link: string,
+): EventLocation {
+  if (eventLocationType == EventLocationType.NEED_VENUE) return notionLocationTag[idealVenueChoice];
+  if (eventLocationType == EventLocationType.OFF_CAMPUS) return 'Off Campus';
+  if (eventLocationType == EventLocationType.HAS_VENUE) return 'Other (See Details)';
+  if (eventLocationType == EventLocationType.ONLINE) {
+    if (link.toLowerCase().includes('discord')) return 'Discord (See Details)';
+    if (link.toLowerCase().includes('zoom')) return 'Zoom (See Details)';
+    return 'Other (See Details)'; // can't assume what this is
+  }
+  return 'Other (See Details)'; // this should be unreachable anyways
+}
+
+/**
+ * Gets TAP status of the event
+ *
+ * @param eventLocationType data['Where is your event taking place?'],
+ * @returns Whether the event requires TAP or not
+ */
+function getTapStatus(eventLocationType: EventLocationType): TapStatus {
+  if (eventLocationType == EventLocationType.OFF_CAMPUS) return 'TAP N/A';
+  if (eventLocationType == EventLocationType.ONLINE) return 'TAP N/A';
+  if (eventLocationType == EventLocationType.NEED_VENUE) return 'TAP TODO';
+  if (eventLocationType == EventLocationType.HAS_VENUE) return 'TAP TODO';
+  return 'TAP TODO'; // this should be unreachable anyways
 }
 
 const asEnumValues = <T extends string>(values: readonly T[]): [T, ...T[]] => {
@@ -186,7 +225,7 @@ const hostFormShape = {
   }),
   // Section 3 - Conditional based on venue
   'Ideal Venue Choice': z
-    .enum(eventVenueChoices as [EventVenueChoice, ...EventVenueChoice[]], {
+    .enum(asEnumValues(eventVenueChoices), {
       errorMap: (event) => ({ message: `Invalid venue choice: ${event}` }),
     })
     .catch('Other'), //z.string().optional().default(''),
@@ -329,54 +368,47 @@ export const HostFormResponseSchema = z
   })
   // ----------------- STEP 3: Map input to output -----------------
   .transform(
-    (data) =>
-      ({
-        hostedBy: data['Event director(s)'],
-        hostDiscords: data['Discord names(Event director(s))'],
-        name: data['Event Title'],
-        description: data['Event description'],
-        plainDescription: data['Plain description'],
-        offCampusGuests: data['Are you planning on inviting off campus guests?'],
-        type: data['What kind of event is this?'],
-        date: getEventInterval(data['Preferred date'], data['Preferred start time'], data['Preferred end time']),
-        dateTimeNotes: data['Additional Date/Time Notes'],
-        projectedAttendance: data['Estimated Attendance?'],
-        checkinCode: data['Check-in Code'],
-        organizations: data['Which of the following organizations are involved in this event?'],
-        logisticsBy: data['If this is a collab event, who will be handling the logistics?'],
-        tokenPass: data['Which pass will this event be submitted under?'],
-        tokenEventGroup: data['Which team/community will be using their token?'],
-        tokenUseNum: data['What token number will you be using?'],
-        location: {
-          [EventLocationType.ONLINE]: 'Online',
-          [EventLocationType.OFF_CAMPUS]: 'Off Campus',
-          [EventLocationType.NEED_VENUE]: notionLocationTag[data['Ideal Venue Choice']!],
-          [EventLocationType.HAS_VENUE]: 'Other (See Details)',
-        }[data['Where is your event taking place?']],
-        locationDetails: data['Other venue details?'],
-        projectorStatus: data['Will you need a projector and/or other tech?'],
-        techRequests: data['If you need tech or equipment, please specify here'],
-        locationURL: parseLocationURL(data['Event Link (ACMURL)'], data['Event Title']),
-        fundingStatus: data['Will your event require funding?'] === 'Yes' ? 'Funding TODO' : 'Funding Not Requested',
-        requestedItems: data[
-          'Please provide an itemized list of foods, tax, and the total (make sure the order is not delivery, does not include tip, or any discounts applied). See example below such that it matches the image you will be providing in the previous question'
-        ]?.slice(0, 2000),
-        foodOrder: '',
-        foodPickupTime: data['Food Pickup Time']
-          ? DateTime.fromFormat(`${data['Preferred date']} ${data['Food Pickup Time']}`, 'M/d/yyyy h:mm:ss a')
-          : null,
-        nonFoodRequests: data['Non-food system requests: Vendor website or menu'].slice(0, 2000), // Notion field text limit
-        fundingSponsor: data['Is there a sponsor that will pay for this event?'],
-        additionalFinanceInfo: data['Any additional funding details?'],
-        TAPStatus: {
-          [EventLocationType.ONLINE]: 'TAP N/A', // No TAP needed for online/off-campus
-          [EventLocationType.OFF_CAMPUS]: 'TAP N/A',
-          [EventLocationType.NEED_VENUE]: 'TAP TODO',
-          [EventLocationType.HAS_VENUE]: 'TAP TODO',
-        }[data['Where is your event taking place?']],
-        bookingStatus:
-          data['Where is your event taking place?'] === EventLocationType.NEED_VENUE ? 'Booking TODO' : 'Booking N/A',
-      }) as INotionCalEvent,
+    (data): INotionCalEvent => ({
+      hostedBy: data['Event director(s)'],
+      hostDiscords: data['Discord names(Event director(s))'],
+      name: data['Event Title'],
+      description: data['Event description'],
+      plainDescription: data['Plain description'],
+      offCampusGuests: data['Are you planning on inviting off campus guests?'],
+      type: data['What kind of event is this?'],
+      date: getEventInterval(data['Preferred date'], data['Preferred start time'], data['Preferred end time']),
+      dateTimeNotes: data['Additional Date/Time Notes'],
+      projectedAttendance: data['Estimated Attendance?'],
+      checkinCode: data['Check-in Code'],
+      organizations: data['Which of the following organizations are involved in this event?'],
+      logisticsBy: data['If this is a collab event, who will be handling the logistics?'],
+      tokenPass: data['Which pass will this event be submitted under?'],
+      tokenEventGroup: data['Which team/community will be using their token?'],
+      tokenUseNum: data['What token number will you be using?'],
+      location: getEventLocation(
+        data['Where is your event taking place?'],
+        data['Ideal Venue Choice'],
+        data['Event Link (ACMURL)'],
+      ),
+      locationDetails: data['Other venue details?'],
+      projectorStatus: data['Will you need a projector and/or other tech?'],
+      techRequests: data['If you need tech or equipment, please specify here'],
+      locationURL: parseLocationURL(data['Event Link (ACMURL)'], data['Event Title']),
+      fundingStatus: data['Will your event require funding?'] === 'Yes' ? 'Funding TODO' : 'Funding Not Requested',
+      requestedItems: data[
+        'Please provide an itemized list of foods, tax, and the total (make sure the order is not delivery, does not include tip, or any discounts applied). See example below such that it matches the image you will be providing in the previous question'
+      ]?.slice(0, 2000),
+      foodOrder: '',
+      foodPickupTime: data['Food Pickup Time']
+        ? DateTime.fromFormat(`${data['Preferred date']} ${data['Food Pickup Time']}`, 'M/d/yyyy h:mm:ss a')
+        : null,
+      nonFoodRequests: data['Non-food system requests: Vendor website or menu'].slice(0, 2000), // Notion field text limit
+      fundingSponsor: data['Is there a sponsor that will pay for this event?'],
+      additionalFinanceInfo: data['Any additional funding details?'],
+      TAPStatus: getTapStatus(data['Where is your event taking place?']),
+      bookingStatus:
+        data['Where is your event taking place?'] === EventLocationType.NEED_VENUE ? 'Booking TODO' : 'Booking N/A',
+    }),
   );
 
 /**
