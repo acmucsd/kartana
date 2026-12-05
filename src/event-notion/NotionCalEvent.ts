@@ -47,7 +47,7 @@ type PayloadByType = {
   url: { url: string };
   date: { date: { start: string; end?: string } };
   // below are fields we don't really manage
-  people: any;
+  people: { people: { id: string }[] };
   files: any;
   relation: any;
 };
@@ -84,6 +84,7 @@ const builders = {
   url: (v: URL) => ({ url: v.host + v.pathname }),
   date: (v: Interval | DateTime) =>
     v instanceof Interval ? { date: { start: v.start.toISO(), end: v.end.toISO() } } : { date: { start: v.toISO() } },
+  people: (v: string) => ({ people: [{ id: v }] }),
 };
 
 /**
@@ -605,8 +606,12 @@ export default class NotionCalEvent implements INotionCalEvent {
       const value = this[field];
       if (value == null || value === '') continue;
 
-      const type = notionCalSchema[prop].type as keyof typeof builders;
-      properties[prop] = builders[type](value as never);
+      const type = notionCalSchema[prop].type;
+      const builder = builders[type as keyof typeof builders];
+      if (!builder) {
+        throw new TypeError(`Notion property "${prop}" has unsupported type "${type}" in the event payload mapping.`);
+      }
+      properties[prop] = builder(value as never);
     }
 
     return properties as NotionCalEventPayload;
