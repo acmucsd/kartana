@@ -401,49 +401,47 @@ export const HostFormResponseSchema = z
     }
   })
   // ----------------- STEP 3: Map input to output -----------------
-  .transform(
-    (data): INotionCalEvent => ({
-      hostedBy: data['Event director(s)'],
-      hostDiscords: data['Discord names(Event director(s))'],
-      name: data['Event Title'],
-      description: data['Event description'],
-      plainDescription: data['Plain description'],
-      offCampusGuests: data['Are you planning on inviting off campus guests?'],
-      type: data['What kind of event is this?'],
-      date: getEventInterval(data['Preferred date'], data['Preferred start time'], data['Preferred end time']),
-      dateTimeNotes: data['Additional Date/Time Notes'],
-      projectedAttendance: data['Estimated Attendance?'],
-      checkinCode: data['Check-in Code'],
-      organizations: data['Which of the following organizations are involved in this event?'],
-      logisticsBy: data['If this is a collab event, who will be handling the logistics?'],
-      tokenPass: data['Which pass will this event be submitted under?'],
-      tokenEventGroup: data['Which team/community will be using their token?'],
-      tokenUseNum: data['What token number will you be using?'],
-      location: getEventLocation(
-        data['Where is your event taking place?'],
-        data['Ideal Venue Choice'],
-        data['Event Link (ACMURL)'],
-      ),
-      locationDetails: data['Other venue details?'],
-      projectorStatus: data['Will you need a projector and/or other tech?'],
-      techRequests: data['If you need tech or equipment, please specify here'],
-      locationURL: parseLocationURL(data['Event Link (ACMURL)'], data['Event Title']),
-      fundingStatus: data['Will your event require funding?'] === 'Yes' ? 'Funding TODO' : 'Funding Not Requested',
-      requestedItems: data[
-        'Please provide an itemized list of foods, tax, and the total (make sure the order is not delivery, does not include tip, or any discounts applied). See example below such that it matches the image you will be providing in the previous question'
-      ]?.slice(0, 2000),
-      foodOrder: '',
-      foodPickupTime: data['Food Pickup Time']
-        ? DateTime.fromFormat(`${data['Preferred date']} ${data['Food Pickup Time']}`, 'M/d/yyyy h:mm:ss a')
-        : null,
-      nonFoodRequests: data['Non-food system requests: Vendor website or menu'].slice(0, 2000), // Notion field text limit
-      fundingSponsor: data['Is there a sponsor that will pay for this event?'],
-      additionalFinanceInfo: data['Any additional funding details?'],
-      TAPStatus: getTapStatus(data['Where is your event taking place?']),
-      bookingStatus:
-        data['Where is your event taking place?'] === EventLocationType.NEED_VENUE ? 'Booking TODO' : 'Booking N/A',
-    }),
-  );
+  .transform((data): INotionCalEvent => ({
+    hostedBy: data['Event director(s)'],
+    hostDiscords: data['Discord names(Event director(s))'],
+    name: data['Event Title'],
+    description: data['Event description'],
+    plainDescription: data['Plain description'],
+    offCampusGuests: data['Are you planning on inviting off campus guests?'],
+    type: data['What kind of event is this?'],
+    date: getEventInterval(data['Preferred date'], data['Preferred start time'], data['Preferred end time']),
+    dateTimeNotes: data['Additional Date/Time Notes'],
+    projectedAttendance: data['Estimated Attendance?'],
+    checkinCode: data['Check-in Code'],
+    organizations: data['Which of the following organizations are involved in this event?'],
+    logisticsBy: data['If this is a collab event, who will be handling the logistics?'],
+    tokenPass: data['Which pass will this event be submitted under?'],
+    tokenEventGroup: data['Which team/community will be using their token?'],
+    tokenUseNum: data['What token number will you be using?'],
+    location: getEventLocation(
+      data['Where is your event taking place?'],
+      data['Ideal Venue Choice'],
+      data['Event Link (ACMURL)'],
+    ),
+    locationDetails: data['Other venue details?'],
+    projectorStatus: data['Will you need a projector and/or other tech?'],
+    techRequests: data['If you need tech or equipment, please specify here'],
+    locationURL: parseLocationURL(data['Event Link (ACMURL)'], data['Event Title']),
+    fundingStatus: data['Will your event require funding?'] === 'Yes' ? 'Funding TODO' : 'Funding Not Requested',
+    requestedItems: data[
+      'Please provide an itemized list of foods, tax, and the total (make sure the order is not delivery, does not include tip, or any discounts applied). See example below such that it matches the image you will be providing in the previous question'
+    ]?.slice(0, 2000),
+    foodOrder: '',
+    foodPickupTime: data['Food Pickup Time']
+      ? DateTime.fromFormat(`${data['Preferred date']} ${data['Food Pickup Time']}`, 'M/d/yyyy h:mm:ss a')
+      : null,
+    nonFoodRequests: data['Non-food system requests: Vendor website or menu'].slice(0, 2000), // Notion field text limit
+    fundingSponsor: data['Is there a sponsor that will pay for this event?'],
+    additionalFinanceInfo: data['Any additional funding details?'],
+    TAPStatus: getTapStatus(data['Where is your event taking place?']),
+    bookingStatus:
+      data['Where is your event taking place?'] === EventLocationType.NEED_VENUE ? 'Booking TODO' : 'Booking N/A',
+  }));
 
 /**
  * NotionCalEvent is a representation of an event stored in the Notion Calendar.

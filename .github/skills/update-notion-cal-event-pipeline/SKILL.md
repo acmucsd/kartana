@@ -87,12 +87,12 @@ by `NotionCalEvent`.
 
 The main code locations are:
 
-| Concern | Exact location | What to keep in sync |
-| --- | --- | --- |
-| Google Form response headers | `src/assets/googleSheetSchema.ts` | The `googleSheetSchema` array; it determines `HostFormResponse` keys. |
-| Notion database snapshot | `src/assets/notionCalSchema.ts` | The exported `notionCalSchema` property object and its `select.options` / `multi_select.options` arrays. |
-| Event model and property map | `src/types/notion.ts` | `NotionCalEvent` interface (`INotionCalEvent` when imported elsewhere) and `notionFieldByProp`. |
-| Form validation and mapping | `src/event-notion/NotionCalEvent.ts` | `hostFormShape` / `HostFormResponseSchema`, its refinements and transform, and the class's explicit `readonly` event fields. |
+| Concern                      | Exact location                       | What to keep in sync                                                                                                         |
+| ---------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Google Form response headers | `src/assets/googleSheetSchema.ts`    | The `googleSheetSchema` array; it determines `HostFormResponse` keys.                                                        |
+| Notion database snapshot     | `src/assets/notionCalSchema.ts`      | The exported `notionCalSchema` property object and its `select.options` / `multi_select.options` arrays.                     |
+| Event model and property map | `src/types/notion.ts`                | `NotionCalEvent` interface (`INotionCalEvent` when imported elsewhere) and `notionFieldByProp`.                              |
+| Form validation and mapping  | `src/event-notion/NotionCalEvent.ts` | `hostFormShape` / `HostFormResponseSchema`, its refinements and transform, and the class's explicit `readonly` event fields. |
 
 Important details:
 
