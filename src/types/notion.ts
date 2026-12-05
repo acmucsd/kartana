@@ -8,9 +8,12 @@ function extractNames<T extends readonly { name: string }[]>(arr: T) {
   };
 }
 
+// Contains only the props we manage through our pipeline.
 export interface NotionCalEvent {
   readonly name: string;
   readonly description: string;
+  readonly hostedBy: string;
+  readonly hostDiscords: string;
   readonly plainDescription: string;
   readonly offCampusGuests: OffCampusGuests;
   readonly type: EventType;
@@ -39,6 +42,41 @@ export interface NotionCalEvent {
   readonly bookingStatus: BookingStatus;
 }
 
+// Maps Notion fields to our NotionCalEvent props
+export const notionFieldByProp: FieldMap = {
+  Name: 'name',
+  Type: 'type',
+  'Funding Status': 'fundingStatus',
+  'TAP Status': 'TAPStatus',
+  'Logistics By': 'logisticsBy',
+  'Additional Finance Info': 'additionalFinanceInfo',
+  Location: 'location',
+  'Booking Status': 'bookingStatus',
+  Organizations: 'organizations',
+  'Projected Attendance': 'projectedAttendance',
+  'Location URL': 'locationURL',
+  'Check-in Code': 'checkinCode',
+  'Tech Requests': 'techRequests',
+  'Projector?': 'projectorStatus',
+  'Hosted by': 'hostedBy',
+  Discord: 'hostDiscords',
+  'Location Details': 'locationDetails',
+  'Sponsor?': 'fundingSponsor',
+  'Food Pickup Time': 'foodPickupTime',
+  'Event Description': 'description',
+  'Plain Description': 'plainDescription',
+  'Off Campus Guests': 'offCampusGuests',
+  Date: 'date',
+  'Requested Items': 'requestedItems',
+  'Food Order': 'foodOrder',
+  'Non-food Requests': 'nonFoodRequests',
+  'Date/Time Notes': 'dateTimeNotes',
+  'Token Pass': 'tokenPass',
+  'Token Event Group': 'tokenEventGroup',
+  'Token Use Number': 'tokenUseNum',
+};
+
+// Extracts answer choices from multiple-choice fields
 export const offCampusGuests = extractNames(notionCalSchema['Off Campus Guests'].select.options);
 export const eventTypes = extractNames(notionCalSchema.Type.select.options);
 export const studentOrgs = extractNames(notionCalSchema.Organizations.multi_select.options);
@@ -48,9 +86,11 @@ export const tokenPasses = extractNames(notionCalSchema['Token Pass'].select.opt
 export const eventLocations = extractNames(notionCalSchema.Location.select.options);
 export const projectorStatuses = extractNames(notionCalSchema['Projector?'].select.options);
 export const fundingStatuses = extractNames(notionCalSchema['Funding Status'].select.options);
-export const fundingSponsor = extractNames(notionCalSchema['Sponsor?'].select.options);
+export const fundingSponsorStatuses = extractNames(notionCalSchema['Sponsor?'].select.options);
 export const tapStatuses = extractNames(notionCalSchema['TAP Status'].select.options);
 export const bookingStatuses = extractNames(notionCalSchema['Booking Status'].select.options);
+
+// Google Sheets event location answers
 export enum EventLocationType {
   NEED_VENUE = 'I need a venue on campus',
   HAS_VENUE = 'My event is on campus but I can take care of the booking',
@@ -166,7 +206,7 @@ export const notionLocationTag = {
   'Warren Mall': 'Warren Mall',
   'Off Campus': 'Off Campus',
   Other: 'Other (See Details)',
-};
+} satisfies Record<string, EventLocation>;
 export type EventVenueChoice = keyof typeof notionLocationTag;
 export const eventVenueChoices = Object.keys(notionLocationTag) as EventVenueChoice[];
 
@@ -182,10 +222,10 @@ export const isFundingStatus = (status: string): status is FundingStatus => {
   return fundingStatuses.includes(status as FundingStatus);
 };
 
-export type FundingSponsor = (typeof fundingSponsor)[number];
+export type FundingSponsor = (typeof fundingSponsorStatuses)[number];
 
 export const isFundingSponsor = (sponsor: string): sponsor is FundingSponsor => {
-  return fundingSponsor.includes(sponsor as FundingSponsor);
+  return fundingSponsorStatuses.includes(sponsor as FundingSponsor);
 };
 
 export type TapStatus = (typeof tapStatuses)[number];
@@ -199,3 +239,26 @@ export type BookingStatus = (typeof bookingStatuses)[number];
 export const isBookingStatus = (status: string): status is BookingStatus => {
   return bookingStatuses.includes(status as BookingStatus);
 };
+
+type FieldsFor<T> = {
+  [F in keyof NotionCalEvent]: NonNullable<NotionCalEvent[F]> extends T ? F : never;
+}[keyof NotionCalEvent];
+
+type ValueByType = {
+  title: string;
+  rich_text: string;
+  select: string;
+  multi_select: string[];
+  number: number;
+  url: URL;
+  date: Interval | DateTime;
+  people: any;
+  files: any;
+  relation: any;
+};
+
+type FieldMap = {
+  [K in NotionCalEventProps]?: FieldsFor<ValueByType[(typeof notionCalSchema)[K]['type']]>;
+};
+
+export type NotionCalEventProps = keyof typeof notionCalSchema;

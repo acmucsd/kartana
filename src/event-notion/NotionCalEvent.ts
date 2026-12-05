@@ -9,7 +9,7 @@ import {
   eventTypes,
   EventVenueChoice,
   eventVenueChoices,
-  fundingSponsor,
+  fundingSponsorStatuses,
   FundingSponsor,
   FundingStatus,
   HostFormResponse,
@@ -28,10 +28,34 @@ import {
   tokenEventGroups,
   TokenPass,
   tokenPasses,
+  notionFieldByProp,
+  NotionCalEventProps,
 } from '../types';
 import Logger from '../utils/Logger';
 import NotionEventPage from './NotionEventPage';
 import { z } from 'zod';
+import { notionCalSchema } from '../assets';
+
+type NotionRichText = [{ text: { content: string } }];
+
+type PayloadByType = {
+  title: { title: NotionRichText };
+  rich_text: { rich_text: NotionRichText };
+  select: { select: { name: string } };
+  multi_select: { multi_select: { name: string }[] };
+  number: { number: number };
+  url: { url: string };
+  date: { date: { start: string; end?: string } };
+  // below are fields we don't really manage
+  people: { people: { id: string }[] };
+  files: any;
+  relation: any;
+};
+
+// This is what we send to Notion to add a new event
+type NotionCalEventPayload = {
+  [K in NotionCalEventProps]?: PayloadByType[(typeof notionCalSchema)[K]['type']];
+};
 
 /**
  * Convert a piece of Markdown-compliant text to a RichTextItemRequest for
@@ -47,8 +71,20 @@ import { z } from 'zod';
  * @param text The Markdown-compliant text to convert to Rich Text the Notion API takes.
  * @returns A Rich Text block for the Notion API to digest.
  */
-export const toNotionRichText = (text: string) => {
+export const toNotionRichText = (text: string): NotionRichText => {
   return [{ text: { content: text } }];
+};
+
+const builders = {
+  title: (v: string) => ({ title: toNotionRichText(v) }),
+  rich_text: (v: string) => ({ rich_text: toNotionRichText(v) }),
+  select: (v: string) => ({ select: { name: v } }),
+  multi_select: (v: string[]) => ({ multi_select: v.map((name) => ({ name })) }),
+  number: (v: number) => ({ number: v }),
+  url: (v: URL) => ({ url: v.host + v.pathname }),
+  date: (v: Interval | DateTime) =>
+    v instanceof Interval ? { date: { start: v.start.toISO(), end: v.end.toISO() } } : { date: { start: v.toISO() } },
+  people: (v: string) => ({ people: [{ id: v }] }),
 };
 
 /**
@@ -96,6 +132,7 @@ function parseLocationURL(urlString: string, eventName: string): URL | null {
     return null;
   }
 }
+
 /**
  * Parses date and times from user inputted string. Does not validate.
  * Google Forms: date "10/29/2026", time "5:30:00 PM"
@@ -117,6 +154,45 @@ function parseEventDateTime(dateStr: string, timeStr: string): Date | null {
   // Reject overflow like 02/31/2026 rolling into March
   if (result.getMonth() !== month - 1 || result.getDate() !== day) return null;
   return result;
+}
+
+/**
+ * Decides the location of the Notion event.
+ * If the majority of online links turn out to be ACMURL, it might be worth querying ACMURL if the specified link is Zoom or Discord.
+ *
+ * @param eventLocationType data['Where is your event taking place?'],
+ * @param idealVenueChoice data['Ideal Venue Choice'],
+ * @param link data['Event Link (ACMURL)'],
+ * @returns The event location
+ */
+function getEventLocation(
+  eventLocationType: EventLocationType,
+  idealVenueChoice: EventVenueChoice,
+  link: string,
+): EventLocation {
+  if (eventLocationType == EventLocationType.NEED_VENUE) return notionLocationTag[idealVenueChoice];
+  if (eventLocationType == EventLocationType.OFF_CAMPUS) return 'Off Campus';
+  if (eventLocationType == EventLocationType.HAS_VENUE) return 'Other (See Details)';
+  if (eventLocationType == EventLocationType.ONLINE) {
+    if (link.toLowerCase().includes('discord')) return 'Discord (See Details)';
+    if (link.toLowerCase().includes('zoom')) return 'Zoom (See Details)';
+    return 'Other (See Details)'; // can't assume what this is
+  }
+  return 'Other (See Details)'; // this should be unreachable anyways
+}
+
+/**
+ * Gets TAP status of the event
+ *
+ * @param eventLocationType data['Where is your event taking place?'],
+ * @returns Whether the event requires TAP or not
+ */
+function getTapStatus(eventLocationType: EventLocationType): TapStatus {
+  if (eventLocationType == EventLocationType.OFF_CAMPUS) return 'TAP N/A';
+  if (eventLocationType == EventLocationType.ONLINE) return 'TAP N/A';
+  if (eventLocationType == EventLocationType.NEED_VENUE) return 'TAP TODO';
+  if (eventLocationType == EventLocationType.HAS_VENUE) return 'TAP TODO';
+  return 'TAP TODO'; // this should be unreachable anyways
 }
 
 const asEnumValues = <T extends string>(values: readonly T[]): [T, ...T[]] => {
@@ -183,7 +259,7 @@ const hostFormShape = {
   }),
   // Section 3 - Conditional based on venue
   'Ideal Venue Choice': z
-    .enum(eventVenueChoices as [EventVenueChoice, ...EventVenueChoice[]], {
+    .enum(asEnumValues(eventVenueChoices), {
       errorMap: (event) => ({ message: `Invalid venue choice: ${event}` }),
     })
     .catch('Other'), //z.string().optional().default(''),
@@ -205,7 +281,7 @@ const hostFormShape = {
     .optional()
     .default(''),
   'Non-food system requests: Vendor website or menu': z.string().optional().default(''),
-  'Is there a sponsor that will pay for this event?': z.enum(asEnumValues(fundingSponsor)).catch('No'),
+  'Is there a sponsor that will pay for this event?': z.enum(asEnumValues(fundingSponsorStatuses)).catch('No'),
   'Any additional funding details?': z.string().optional().default(''),
   // Section 7
   'Will your event require ADDITIONAL marketing?': z.string(),
@@ -325,56 +401,47 @@ export const HostFormResponseSchema = z
     }
   })
   // ----------------- STEP 3: Map input to output -----------------
-  .transform(
-    (data) =>
-      ({
-        hostedBy: data['Event director(s)'],
-        hostDiscords: data['Discord names(Event director(s))'],
-        name: data['Event Title'],
-        description: data['Event description'],
-        plainDescription: data['Plain description'],
-        offCampusGuests: data['Are you planning on inviting off campus guests?'],
-        type: data['What kind of event is this?'],
-        date: getEventInterval(data['Preferred date'], data['Preferred start time'], data['Preferred end time']),
-        dateTimeNotes: data['Additional Date/Time Notes'],
-        projectedAttendance: data['Estimated Attendance?'],
-        checkinCode: data['Check-in Code'],
-        organizations: data['Which of the following organizations are involved in this event?'],
-        logisticsBy: data['If this is a collab event, who will be handling the logistics?'],
-        tokenPass: data['Which pass will this event be submitted under?'],
-        tokenEventGroup: data['Which team/community will be using their token?'],
-        tokenUseNum: data['What token number will you be using?'],
-        location: {
-          [EventLocationType.ONLINE]: 'Online',
-          [EventLocationType.OFF_CAMPUS]: 'Off Campus',
-          [EventLocationType.NEED_VENUE]: notionLocationTag[data['Ideal Venue Choice']!],
-          [EventLocationType.HAS_VENUE]: 'Other (See Details)',
-        }[data['Where is your event taking place?']],
-        locationDetails: data['Other venue details?'],
-        projectorStatus: data['Will you need a projector and/or other tech?'],
-        techRequests: data['If you need tech or equipment, please specify here'],
-        locationURL: parseLocationURL(data['Event Link (ACMURL)'], data['Event Title']),
-        fundingStatus: data['Will your event require funding?'] === 'Yes' ? 'Funding TODO' : 'Funding Not Requested',
-        requestedItems: data[
-          'Please provide an itemized list of foods, tax, and the total (make sure the order is not delivery, does not include tip, or any discounts applied). See example below such that it matches the image you will be providing in the previous question'
-        ]?.slice(0, 2000),
-        foodOrder: '',
-        foodPickupTime: data['Food Pickup Time']
-          ? DateTime.fromFormat(`${data['Preferred date']} ${data['Food Pickup Time']}`, 'M/d/yyyy h:mm:ss a')
-          : null,
-        nonFoodRequests: data['Non-food system requests: Vendor website or menu'].slice(0, 2000), // Notion field text limit
-        fundingSponsor: data['Is there a sponsor that will pay for this event?'],
-        additionalFinanceInfo: data['Any additional funding details?'],
-        TAPStatus: {
-          [EventLocationType.ONLINE]: 'TAP N/A', // No TAP needed for online/off-campus
-          [EventLocationType.OFF_CAMPUS]: 'TAP N/A',
-          [EventLocationType.NEED_VENUE]: 'TAP TODO',
-          [EventLocationType.HAS_VENUE]: 'TAP TODO',
-        }[data['Where is your event taking place?']],
-        bookingStatus:
-          data['Where is your event taking place?'] === EventLocationType.NEED_VENUE ? 'Booking TODO' : 'Booking N/A',
-      }) as INotionCalEvent,
-  );
+  .transform((data): INotionCalEvent => ({
+    hostedBy: data['Event director(s)'],
+    hostDiscords: data['Discord names(Event director(s))'],
+    name: data['Event Title'],
+    description: data['Event description'],
+    plainDescription: data['Plain description'],
+    offCampusGuests: data['Are you planning on inviting off campus guests?'],
+    type: data['What kind of event is this?'],
+    date: getEventInterval(data['Preferred date'], data['Preferred start time'], data['Preferred end time']),
+    dateTimeNotes: data['Additional Date/Time Notes'],
+    projectedAttendance: data['Estimated Attendance?'],
+    checkinCode: data['Check-in Code'],
+    organizations: data['Which of the following organizations are involved in this event?'],
+    logisticsBy: data['If this is a collab event, who will be handling the logistics?'],
+    tokenPass: data['Which pass will this event be submitted under?'],
+    tokenEventGroup: data['Which team/community will be using their token?'],
+    tokenUseNum: data['What token number will you be using?'],
+    location: getEventLocation(
+      data['Where is your event taking place?'],
+      data['Ideal Venue Choice'],
+      data['Event Link (ACMURL)'],
+    ),
+    locationDetails: data['Other venue details?'],
+    projectorStatus: data['Will you need a projector and/or other tech?'],
+    techRequests: data['If you need tech or equipment, please specify here'],
+    locationURL: parseLocationURL(data['Event Link (ACMURL)'], data['Event Title']),
+    fundingStatus: data['Will your event require funding?'] === 'Yes' ? 'Funding TODO' : 'Funding Not Requested',
+    requestedItems: data[
+      'Please provide an itemized list of foods, tax, and the total (make sure the order is not delivery, does not include tip, or any discounts applied). See example below such that it matches the image you will be providing in the previous question'
+    ]?.slice(0, 2000),
+    foodOrder: '',
+    foodPickupTime: data['Food Pickup Time']
+      ? DateTime.fromFormat(`${data['Preferred date']} ${data['Food Pickup Time']}`, 'M/d/yyyy h:mm:ss a')
+      : null,
+    nonFoodRequests: data['Non-food system requests: Vendor website or menu'].slice(0, 2000), // Notion field text limit
+    fundingSponsor: data['Is there a sponsor that will pay for this event?'],
+    additionalFinanceInfo: data['Any additional funding details?'],
+    TAPStatus: getTapStatus(data['Where is your event taking place?']),
+    bookingStatus:
+      data['Where is your event taking place?'] === EventLocationType.NEED_VENUE ? 'Booking TODO' : 'Booking N/A',
+  }));
 
 /**
  * NotionCalEvent is a representation of an event stored in the Notion Calendar.
@@ -504,222 +571,8 @@ export default class NotionCalEvent implements INotionCalEvent {
    */
   public async uploadToNotion(client: Client): Promise<string> {
     const createPagePayload: CreatePageParameters = {
-      parent: {
-        database_id: this.parentCalendarID,
-      },
-      properties: {
-        Name: {
-          title: toNotionRichText(this.name),
-        },
-        Type: {
-          select: { name: this.type },
-        },
-        'Funding Status': {
-          select: { name: this.fundingStatus },
-        },
-        'TAP Status': {
-          select: { name: this.TAPStatus },
-        },
-        'Logistics By': {
-          select: { name: this.logisticsBy },
-        },
-        // "Funding Manager" omitted.
-        //
-        // We don't know how to set this yet.
-
-        // "Marketing Description" omitted.
-        //
-        // The form does not exactly provide a specific way to deduce this.
-        ...(this.additionalFinanceInfo
-          ? {
-              'Additional Finance Info': {
-                rich_text: toNotionRichText(this.additionalFinanceInfo),
-              },
-            }
-          : {}),
-        Location: {
-          select: { name: this.location },
-        },
-        // Booking Time omitted.
-
-        // "Event Coordinator" omitted.
-        //
-        // EC's will assign themselves an event to deal with, per
-        // spec of pipeline.
-
-        // "Check-in Code" omitted.
-        //
-        // This is set by EC's and Marketing, not us.
-        'Booking Status': {
-          select: { name: this.bookingStatus },
-        },
-        Organizations: {
-          multi_select: this.organizations.map((org) => {
-            return { name: org };
-          }),
-        },
-        'Projected Attendance': {
-          number: this.projectedAttendance,
-        },
-        // Check whether the location URL is empty before adding it.
-        //
-        // This is required until the Host Form guarantees the Event Link field
-        // is filled regardless of situation.
-        // TODO Remove this along with null check for Event Link field.
-        ...(this.locationURL
-          ? {
-              'Location URL': {
-                url: this.locationURL.host + this.locationURL.pathname,
-              },
-            }
-          : {}),
-
-        // "YouTube Link" omitted.
-        //
-        // We don't get this from the host form.
-        ...(this.checkinCode
-          ? {
-              'Check-in Code': {
-                rich_text: toNotionRichText(this.checkinCode),
-              },
-            }
-          : {}),
-
-        // "AV Equipment" omitted.
-        //
-        // We don't automatically assign this.
-        // "Drive Link" omitted.
-        //
-        // We don't know how to set this yet.
-        ...(this.techRequests
-          ? {
-              'Tech Requests': {
-                rich_text: toNotionRichText(this.techRequests),
-              },
-            }
-          : {}),
-
-        'Projector?': {
-          select: { name: this.projectorStatus },
-        },
-        // "Other Graphics" omitted
-        //
-        // We don't know how to set this yet.
-
-        'Hosted by': {
-          rich_text: toNotionRichText(this.hostedBy),
-        },
-
-        Discord: {
-          rich_text: toNotionRichText(this.hostDiscords),
-        },
-
-        ...(this.locationDetails
-          ? {
-              'Location Details': {
-                rich_text: toNotionRichText(this.locationDetails),
-              },
-            }
-          : {}),
-
-        ...(this.fundingSponsor
-          ? {
-              'Sponsor?': {
-                select: { name: this.fundingSponsor },
-              },
-            }
-          : {}),
-
-        ...(this.foodPickupTime
-          ? {
-              'Food Pickup Time': {
-                date: {
-                  start: this.foodPickupTime.toISO(),
-                },
-              },
-            }
-          : {}),
-
-        ...(this.description
-          ? {
-              'Event Description': {
-                rich_text: toNotionRichText(this.description),
-              },
-            }
-          : {}),
-        ...(this.plainDescription
-          ? {
-              'Plain Description': {
-                rich_text: toNotionRichText(this.plainDescription),
-              },
-            }
-          : {}),
-        'Off Campus Guests': {
-          select: { name: this.offCampusGuests },
-        },
-        // "Booking Confirmation" omitted.
-        //
-        // We DEFINITELY don't add this, since we don't automate
-        // booking requests.
-
-        // "PR Manager" omitted.
-        //
-        // We don't know who will manage this event yet.
-        Date: {
-          date: {
-            start: this.date.start.toISO(),
-            end: this.date.end.toISO(),
-          },
-        },
-
-        ...(this.requestedItems
-          ? {
-              'Requested Items': {
-                rich_text: toNotionRichText(this.requestedItems),
-              },
-            }
-          : {}),
-
-        ...(this.foodOrder
-          ? {
-              'Food Order': {
-                rich_text: toNotionRichText(this.foodOrder),
-              },
-            }
-          : {}),
-
-        ...(this.nonFoodRequests
-          ? {
-              'Non-food Requests': {
-                rich_text: toNotionRichText(this.nonFoodRequests),
-              },
-            }
-          : {}),
-
-        ...(this.dateTimeNotes
-          ? {
-              'Date/Time Notes': {
-                rich_text: toNotionRichText(this.dateTimeNotes),
-              },
-            }
-          : {}),
-        // "Historian Onsite" omitted.
-        //
-        // We don't know this yet.
-        'Token Pass': {
-          select: { name: this.tokenPass },
-        },
-        'Token Event Group': {
-          select: { name: this.tokenEventGroup },
-        },
-        ...(this.tokenUseNum
-          ? {
-              'Token Use Number': {
-                number: this.tokenUseNum,
-              },
-            }
-          : {}),
-      },
+      parent: { database_id: this.parentCalendarID },
+      properties: this.buildProperties(),
     };
 
     // Upload the event to Notion's API. If this errors, out, we'll need to
@@ -737,5 +590,28 @@ export default class NotionCalEvent implements INotionCalEvent {
     // Once this is all complete, we return the created Calendar Event URL.
     Logger.debug(`Page ${response.id} created for event "${this.name}"`);
     return response.url;
+  }
+
+  /**
+   * We're just mapping NotionCalEvent props back to our Notion calendar fields for our payload
+   *
+   * @returns the properties of our Notion payload
+   */
+  private buildProperties(): NotionCalEventPayload {
+    const properties: Record<string, unknown> = {};
+
+    for (const [prop, field] of Object.entries(notionFieldByProp) as [NotionCalEventProps, keyof INotionCalEvent][]) {
+      const value = this[field];
+      if (value == null || value === '') continue;
+
+      const type = notionCalSchema[prop].type;
+      const builder = builders[type as keyof typeof builders];
+      if (!builder) {
+        throw new TypeError(`Notion property "${prop}" has unsupported type "${type}" in the event payload mapping.`);
+      }
+      properties[prop] = builder(value as never);
+    }
+
+    return properties as NotionCalEventPayload;
   }
 }
