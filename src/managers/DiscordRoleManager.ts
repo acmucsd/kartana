@@ -139,7 +139,7 @@ export default class {
     const unassignedRoles = previousManagedRoles.filter((name) => !rolesToAssign.includes(name));
 
     return {
-      assigned: rolesToAssign,
+      assigned: rolesToAssign.filter((name) => !previousManagedRoles.includes(name)),
       unAssigned: unassignedRoles,
     };
   }
